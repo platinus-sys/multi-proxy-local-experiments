@@ -1,0 +1,39 @@
+Dataset: College
+ATE_RMSE_m: 1.694838
+robot_0_ATE_RMSE_m: 1.659659
+robot_1_ATE_RMSE_m: 1.533658
+robot_2_ATE_RMSE_m: 1.894407
+robot_0_matches: 308/465
+robot_1_matches: 467/480
+robot_2_matches: 390/481
+GT: /home/platinus/laboratory/multi_proxy/datasets/S3E/ground_truth_campus_road_1 (robot 0/1/2 = alpha/bob/carol)
+Alignment: shared SE(3) from all robots, nearest timestamp within 0.55 s
+GT association: College / Campus Road 1 (provisional)
+Saved results: final bag snapshot requested through save_traj
+PARTIAL run: first observed bag offset 118.952 s
+playback_wall_s: 759.099
+Network: eth1, playback start through observed stability
+network_duration_s: 759.091
+sample_count: 759
+sample_interval_range_s: 0.949 .. 1.092
+scope     TX_bytes TX_packets RX_bytes RX_packets TX_mean_B/s TX_peak_B/s
+robot_0   3064792 15629 25496641 15994 4037.45 41522.84
+robot_1   17950213 16967 15325254 17187 23646.98 42327.85
+robot_2   22741536 13785 2991836 13661 29958.90 94247.63
+total     43756541 46381 43813731 46842 57643.33 120347.05
+
+Queue: root qdisc on eth1, sampled once per playback status interval
+queue_sample_count: 760
+queue_sample_interval_mean_s: 1.000
+robot_0_queue_packets_max: 89
+robot_0_queue_packets_mean: 10.086
+robot_0_queue_drops: 0
+robot_1_queue_packets_max: 628
+robot_1_queue_packets_mean: 150.695
+robot_1_queue_drops: 0
+robot_2_queue_packets_max: 792
+robot_2_queue_packets_mean: 280.912
+robot_2_queue_drops: 0
+total_queue_drops: 0
+export_wall_s: 232.710
+metric_computation_wall_s: 0.006

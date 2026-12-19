@@ -5,6 +5,8 @@
 #ifndef MULTI_PROXY_MULTIPROXYPIPELINE_H
 #define MULTI_PROXY_MULTIPROXYPIPELINE_H
 
+#include <atomic>
+
 #include "utility.h"
 #include "KeyFrame.h"
 #include "KeyFrameList.h"
@@ -44,7 +46,15 @@ class MultiProxyPipeline
 
   bool _use_ARock = false;
   bool _use_bag_time = true;
-  bool _save_pose_and_map = false;
+  std::atomic<bool> _save_pose_and_map{false};
+  // A separate ROS parameter namespace for each deferred run. Empty in online mode.
+  std::string _offline_run;
+  std::atomic<bool> _draining{false}, _frozen{false}, _optimization_done{false};
+  std::atomic<bool> _descriptors_idle{false}, _matching_idle{false}, _verification_idle{false};
+  std::atomic<int> _activity{0};
+  int _descriptor_index = 0;
+  bool waitForOfflineStart(double &stop_time);
+  std::string offlineStatus() const;
   bool _key_frame_only = false;
 
   int _max_keyframes = 10000;

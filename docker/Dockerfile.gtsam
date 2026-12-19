@@ -1,0 +1,35 @@
+FROM osrf/ros:noetic-desktop-full
+
+ARG GTSAM_VERSION=4.2.0
+ARG BUILD_JOBS=2
+
+# Install build dependencies, networking tools, and browser-based RViz support.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential cmake curl ca-certificates \
+        libboost-all-dev libeigen3-dev libtbb-dev \
+        iproute2 iputils-ping \
+        xvfb xauth x11vnc novnc websockify libgl1-mesa-dri \
+    && rm -rf /var/lib/apt/lists/*
+
+# Download and extract GTSAM.
+WORKDIR /tmp/gtsam
+RUN curl -fsSL -o /tmp/gtsam.tar.gz \
+        "https://github.com/borglab/gtsam/archive/refs/tags/${GTSAM_VERSION}.tar.gz" \
+    && tar -xzf /tmp/gtsam.tar.gz --strip-components=1 \
+    && rm /tmp/gtsam.tar.gz
+
+# Build and install GTSAM.
+RUN cmake -S . -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF \
+        -DGTSAM_USE_SYSTEM_EIGEN=ON \
+        -DGTSAM_WITH_TBB=ON \
+        -DGTSAM_BUILD_TESTS=OFF \
+        -DGTSAM_BUILD_EXAMPLES_ALWAYS=OFF \
+    && cmake --build build --parallel "${BUILD_JOBS}" \
+    && cmake --install build \
+    && ldconfig
+
+WORKDIR /ws_code
+CMD ["bash"]

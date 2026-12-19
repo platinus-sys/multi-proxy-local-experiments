@@ -15,45 +15,53 @@ multi-proxy subscribes to point clouds of type sensor_msgs::PointCloud2 and odom
 ## Demo Video
 [![Demo Video](doc/output.gif)](https://www.bilibili.com/video/BV1Lk6mBhErU)
 
-## Dependency
-
-- [ROS](http://wiki.ros.org/ROS/Installation) (tested with Noetic)
-- [gtsam](https://github.com/borglab/gtsam/releases) (tested with 4.2.0)
-  ```bash
-  curl -L -o gtsam-4.2.0.tar.gz https://github.com/borglab/gtsam/archive/refs/tags/4.2.0.tar.gz
-  tar -xzf gtsam-4.2.0.tar.gz
-  rm gtsam-4.2.0.tar.gz && cd gtsam-4.2.0 && mkdir build && cd build && \
-  cmake .. -DGTSAM_BUILD_WITH_MARCH_NATIVE=OFF -DGTSAM_USE_SYSTEM_EIGEN=ON -DGTSAM_USE_TBB=ON -DGTSAM_BUILD_TESTS=OFF -DGTSAM_BUILD_EXAMPLES=OFF && \
-  make -j$(nproc) && make install && ldconfig
-  ```
-
-The system can be run either in a Docker environment or locally. **Docker is recommended**.
-
 ## Docker
 
-Install Docker and docker-compose (installation methods and URLs may change; please install them yourself and add your user to the Docker group to enable running Docker without `sudo`). After installation, build the image:
+Install Docker Engine and the Docker Compose plugin on the host. The Compose stack runs four containers: one server for the ROS master, RViz, and bag playback, plus one container for each of the three robots.
+
+For the automated workflow, install `curl` on the host and run `bash docker/run_s3e.sh College` from the repository root. You can also pass a full bag filename such as `S3E_Dormitory_robot_odom.bag`. Set `S3E_DIR` to the absolute path of the directory containing the bags. By default, the script looks in `datasets/S3E` at the catkin workspace root. It builds the shared catkin workspace, starts the three robots and the browser viewer, and plays the selected bag. Save any PCD files you need from earlier runs before starting it. The robot launch files clear previous PCD outputs.
+
+### Manual setup
+
+The robot containers use the published `sylaranh/multi-proxy:latest` image. If you want to build that image locally, run the following command from the `docker` directory:
 
 ```bash
   docker build -t sylaranh/multi-proxy:latest .
 ```
-After the image is built, you can check it using:
+List the local images to confirm the build:
 ```bash
   docker images
 ```
-To evaluate the impact of inter-robot communication quality, navigate to the docker directory and launch three containers using docker-compose. Each container represents one robot. Network delay, packet loss, and bandwidth constraints are automatically injected between containers via net_work_loss_robot_0.sh.
+From the `docker` directory, set `S3E_DIR` to the directory containing the preprocessed bag, check that the bag exists, and start the stack. Compose builds the server image from `Dockerfile.gtsam` when the image is missing. To simulate network delay, packet loss, or bandwidth limits, enable the relevant rules in `docker/net_work_loss_robot_*.sh`. The rules are commented out by default.
 ```bash
-  xhost +
   cd <your_workspace>/src/multi_proxy/docker/
-  docker-compose up
+  export S3E_DIR=/абсолютный/путь/к/папке/с/bag
 ```
-Start ROS Master (Host)
 
-Start roscore on the host machine:
+For example, if the dataset is under `~/laboratory/multi_proxy`:
+
 ```bash
-  roslaunch src/multi_proxy/launch/multi_s3e_master.launch
+  export S3E_DIR="$HOME/laboratory/multi_proxy/datasets/S3E"
 ```
-Launch Robots in Docker Containers
-Open a new terminal and enter the multi-proxy0 container:
+
+```bash
+  ls "$S3E_DIR/S3E_College_robot_odom.bag"
+  docker compose up -d
+```
+
+### Connect to the ROS master
+
+Compose starts `roscore` in `multi-proxy-master`. Open a shell in that container and load the ROS Noetic environment:
+```bash
+  docker exec -it multi-proxy-master bash
+  source /opt/ros/noetic/setup.bash
+```
+
+### Launch the robots
+
+The three robot containers share the build and devel directories. Run `catkin_make` once in any robot container and wait for it to finish before launching the other robots. The repeated build commands below can be skipped once the shared workspace has been built. Save any existing PCD outputs you want to keep before launching the robots.
+
+Open a new terminal and enter `multi-proxy0`:
 ```bash
   docker exec -it multi-proxy0 bash
   cd ws_code
@@ -61,7 +69,7 @@ Open a new terminal and enter the multi-proxy0 container:
   source devel/setup.bash
   roslaunch multi_proxy multi_s3e0.launch
 ```
-Open another terminal and enter the multi-proxy1 container:
+Open another terminal and enter `multi-proxy1`:
 ```bash
   docker exec -it multi-proxy1 bash
   cd ws_code
@@ -69,7 +77,7 @@ Open another terminal and enter the multi-proxy1 container:
   source devel/setup.bash
   roslaunch multi_proxy multi_s3e1.launch
 ```
-Open another terminal and enter the multi-proxy2 container:
+Open another terminal and enter `multi-proxy2`:
 ```bash
   docker exec -it multi-proxy2 bash
   cd ws_code
@@ -78,37 +86,88 @@ Open another terminal and enter the multi-proxy2 container:
   roslaunch multi_proxy multi_s3e2.launch
 ```
 
-Using Pre-recorded Odometry and Pointcloud
+In the `multi-proxy-master` shell, check that all three `multi_proxy_subMapFusion_robot_*` nodes are registered:
+
 ```bash
+rosnode list
+```
+
+### Open RViz in your browser
+
+In the `multi-proxy-master` shell, start RViz on a virtual display and serve it through noVNC. Leave this command running and open [RViz in your browser](http://127.0.0.1:6080/vnc.html?autoconnect=true) on the Docker host.
+
+```bash
+xvfb-run -a bash -c "
+  x11vnc -display \"\$DISPLAY\" -localhost -rfbport 5900 -forever -shared -nopw &
+  vnc_pid=\$!
+  websockify --web /usr/share/novnc 6080 127.0.0.1:5900 &
+  web_pid=\$!
+  trap \"kill \$vnc_pid \$web_pid 2>/dev/null || true\" EXIT
+  LIBGL_ALWAYS_SOFTWARE=1 roslaunch /ws_code/src/multi_proxy/launch/multi_s3e_master.launch
+"
+```
+
+### Play the bag
+
+Open a second shell in `multi-proxy-master`, switch to `/datasets`, and play the preprocessed bag:
+
+```bash
+source /opt/ros/noetic/setup.bash
 rosbag play S3E_College_robot_odom.bag
 ```
 
-If Single robot LIO is not configured, instead use a merged single-robot odometry dataset that has been precomputed (e.g., using FastLIO). Typical topics include:
-/robot_0/odometry
-/robot_0/cloud_deskewed
+To prepare your own input bag, run a LiDAR odometry frontend such as FastLIO for each robot, prefix the odometry and point cloud topics with the robot name, and merge the recordings into one bag. The default S3E configuration expects topics such as `/robot_0/mapping/odometry` and `/robot_0/deskew/cloud_deskewed`.
 
-A common workflow is:
-Play each robot’s dataset independently.
-Add robot name prefixes to the odometry and cloud topics.
-Merge all robots’ lio output into a single rosbag.
+The [Multi-Robot Cloud Odometry Dataset](https://www.modelscope.cn/datasets/OpenMushroom/Multi_robot_cloud-odometry.git) provides preprocessed recordings derived from the [S3E Dataset](https://github.com/DapengFeng/S3E.git), with LiDAR point clouds and odometry produced using [Co-LRIO](https://github.com/zhongshp/Co-LRIO.git). If you use these recordings in research or a publication, acknowledge the original dataset and the projects used to prepare them.
 
-The [Multi-Robot Cloud Odometry Dataset](https://www.modelscope.cn/datasets/OpenMushroom/Multi_robot_cloud-odometry.git) is made available here for reference.
-It should be explicitly noted that this dataset is not an originally collected raw dataset. It is curated and reorganized based on the [S3E Dataset](https://github.com/DapengFeng/S3E.git), and structured with LiDAR point clouds and odometry outputs from [Co-LRIO](https://github.com/zhongshp/Co-LRIO.git) serving as the front-end of the LiDAR-Inertial Odometry (LIO) system.
-If you use this dataset in your research or academic publications, you are required to duly acknowledge both the original dataset and the relevant open-source projects.
+## Watch the demo
 
-## Citation
-If you find this work useful in your research, please consider citing:
+To see how Multi-Proxy works with three robots in real time, run the following commands from the `docker` directory.
 
-```bibtex
-@ARTICLE{11358654,
-  author={Wang, Jiancheng and Cai, Chenyuan and Tan, JinQian and Chen, Haoyao},
-  journal={IEEE Robotics and Automation Letters}, 
-  title={Communication-Robust Asynchronous Distributed LiDAR Collaborative Smoothing and Mapping}, 
-  year={2026},
-  volume={11},
-  number={3},
-  pages={3700-3707},
-  keywords={Robots;Collaboration;Optimization;Location awareness;Laser radar;Simultaneous localization and mapping;Robustness;Point cloud compression;Pipelines;Trajectory;C-LSLAM;multi-robot;asynchronous;distributed;decentralized;collaborative localization},
-  doi={10.1109/LRA.2026.3655282}
-}
+**Terminal 1:**
+```bash
+bash run_s3e.sh Dormitory
 ```
+
+**Terminal 2:**
+```bash
+docker exec -d multi-proxy-master /ws_code/src/multi_proxy/visualization/dormitory_screen.py
+```
+
+Open [the visualization in your browser](http://127.0.0.1:6080/vnc.html?autoconnect=true) and press **Space** in the first terminal to start playback.
+
+## Second Part
+Add second local network between robots for their interaction and experiments with connection.
+First network must be with out some problems, because it use only to show maps from robots' servers.
+To check how this method work with some problems with network's connection we use these commands:
+1. Add delay for robot-0:
+'''bash
+docker exec multi-proxy0 tc qdisc add dev eth0 root netem delay 100ms
+'''
+2. Add loss of 10% of packages.
+'''bash
+docker exec multi-proxy0 tc qdisc change dev eth0 root netem loss 10%
+'''
+3. Limit throughput capacity.
+'''bash
+docker exec multi-proxy0 tc qdisc change dev eth0 root netem rate 500kbit
+4. Block all outbound communication.
+'''bash
+docker exec multi-proxy0 tc qdisc change dev eth0 root netem loss 100%
+'''
+5. Check config and statistic.
+'''bash
+docker exec multi-proxy0 tc -s qdisc show dev eth0
+'''
+6. Delete all limits.
+'''bash
+docker exec multi-proxy0 tc qdisc del dev eth0 root
+'''
+Every Docker-containers have virtual interface eth0. Before sending packages to network Linux allows manage queue of these packages.
+
+7. Block connection only between robots
+'''bash
+sudo iptables -I FORWARD 1 -i "$BR" -o "$BR" \
+  -m iprange --src-range 172.0.0.2-172.0.0.4 \
+  --dst-range 172.0.0.2-172.0.0.4 -j DROP
+'''

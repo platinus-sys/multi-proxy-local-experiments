@@ -1,0 +1,12 @@
+Dataset: College
+ATE_RMSE_m: 3.867571
+robot_0_ATE_RMSE_m: 2.989648
+robot_1_ATE_RMSE_m: 3.762834
+robot_2_ATE_RMSE_m: 4.546365
+robot_0_matches: 308/465
+robot_1_matches: 467/480
+robot_2_matches: 390/481
+GT: /home/platinus/laboratory/multi_proxy/datasets/S3E/ground_truth_campus_road_1 (robot 0/1/2 = alpha/bob/carol)
+Alignment: shared SE(3) from all robots, nearest timestamp within 0.55 s
+GT association: College / Campus Road 1 (provisional)
+metric_computation_wall_s: 0.004

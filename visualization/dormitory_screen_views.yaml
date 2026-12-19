@@ -1,0 +1,84 @@
+dormitory.rviz:
+  Class: rviz/Orbit
+  Distance: 1193.877
+  Enable Stereo Rendering:
+    Stereo Eye Separation: 0.05999999865889549
+    Stereo Focal Distance: 1
+    Swap Stereo Eyes: false
+    Value: false
+  Field of View: 0.7853981852531433
+  Focal Point:
+    X: 306.6395263671875
+    Y: -30.3287296295166
+    Z: -247.13836669921875
+  Focal Shape Fixed Size: false
+  Focal Shape Size: 0.05000000074505806
+  Invert Z Axis: false
+  Name: Current View
+  Near Clip Distance: 0.009999999776482582
+  Pitch: 1.5697963237762451
+  Target Frame: world
+  Yaw: 5.078603744506836
+dormitory_robot_0.rviz:
+  Class: rviz/ThirdPersonFollower
+  Distance: 10.54042
+  Enable Stereo Rendering:
+    Stereo Eye Separation: 0.05999999865889549
+    Stereo Focal Distance: 1
+    Swap Stereo Eyes: false
+    Value: false
+  Field of View: 0.7853981852531433
+  Focal Point:
+    X: -0.9903315322675523
+    Y: -2.0341792096657376
+    Z: 0
+  Focal Shape Fixed Size: true
+  Focal Shape Size: 0.05000000074505806
+  Invert Z Axis: false
+  Name: Current View
+  Near Clip Distance: 0.009999999776482582
+  Pitch: 1.5697963237762451
+  Target Frame: robot_0/rviz_follow
+  Yaw: 4.190397262573242
+dormitory_robot_1.rviz:
+  Class: rviz/ThirdPersonFollower
+  Distance: 9.974680000000001
+  Enable Stereo Rendering:
+    Stereo Eye Separation: 0.05999999865889549
+    Stereo Focal Distance: 1
+    Swap Stereo Eyes: false
+    Value: false
+  Field of View: 0.7853981852531433
+  Focal Point:
+    X: 1.6011662597997915
+    Y: -0.746720013456385
+    Z: 0
+  Focal Shape Fixed Size: true
+  Focal Shape Size: 0.05000000074505806
+  Invert Z Axis: false
+  Name: Current View
+  Near Clip Distance: 0.009999999776482582
+  Pitch: 1.5697963237762451
+  Target Frame: robot_1/rviz_follow
+  Yaw: 5.780395030975342
+dormitory_robot_2.rviz:
+  Class: rviz/ThirdPersonFollower
+  Distance: 9.0917
+  Enable Stereo Rendering:
+    Stereo Eye Separation: 0.05999999865889549
+    Stereo Focal Distance: 1
+    Swap Stereo Eyes: false
+    Value: false
+  Field of View: 0.7853981852531433
+  Focal Point:
+    X: 0.6657135595005447
+    Y: 1.5568452124812662
+    Z: 0
+  Focal Shape Fixed Size: true
+  Focal Shape Size: 0.05000000074505806
+  Invert Z Axis: false
+  Name: Current View
+  Near Clip Distance: 0.009999999776482582
+  Pitch: 1.519796371459961
+  Target Frame: robot_2/rviz_follow
+  Yaw: 1.1653977632522583

@@ -8,6 +8,7 @@ void MultiProxyPipeline::paramLoader()
   node_handler.param<std::string>("robot_name", _robot_name, "robot_2");
   node_handler.param<int>("robot_id", _robot_id_th, 2);
   node_handler.param<bool>("use_bag_time", _use_bag_time, true);
+  node_handler.param<std::string>("/multi_proxy/offline_run", _offline_run, "");
 
   // use current package path
   node_handler.param<std::string>("pcm_matrix_folder", _pcm_matrix_folder, string(ROOT_DIR) + "log/pcm_matrix");
@@ -191,6 +192,11 @@ void MultiProxyPipeline::releaseMemory()
 bool MultiProxyPipeline::saveTrajectoriesService(multi_proxy::save_traj::Request &req,
                                                  multi_proxy::save_traj::Response &res)
 {
+  if (!_offline_run.empty() && !_optimization_done)
+  {
+    res.success = false;
+    return true;
+  }
   _save_pose_and_map = true;
   res.success = true;
   return true;
@@ -422,6 +428,11 @@ void MultiProxyPipeline::descriptorHandler(const std_msgs::Int8MultiArrayConstPt
 // receive the candidate loop with initial pose and scan pointcloud
 void MultiProxyPipeline::candidateLoopHandler(const std_msgs::Int8MultiArrayConstPtr &msgIn)
 {
+  if (_draining)
+  {
+    _verification_idle = false;
+    ++_activity;
+  }
   Utility::TicToc t_candidate;
   CandidateInfo candidate_info_input;
 
@@ -519,6 +530,8 @@ void MultiProxyPipeline::candidateLoopHandler(const std_msgs::Int8MultiArrayCons
 
 void MultiProxyPipeline::verifiedLoopTransHandler(const std_msgs::Int8MultiArrayConstPtr &msgIn)
 {
+  if (_draining)
+    ++_activity;
   Utility::TicToc t_inter_loop;
   vector<int8_t, allocator<int8_t>> data = msgIn->data;
   size_t offset = 0;
@@ -718,12 +731,14 @@ void MultiProxyPipeline::buildFrameList(KeyFrame &context_in)
   if (!target_list.getKeyFrame(context_in.frame_id))
   {
     target_list.addKeyFrame(std::make_shared<KeyFrame>(context_in));
+    if (_draining)
+      ++_activity;
   }
 }
 
 void MultiProxyPipeline::buildDescriptor()
 {
-  static int count = 0;
+  int &count = _descriptor_index;
   Utility::TicToc t_std;
   if (_cur_info_list.size() <= count + _detector_config.config_setting.sub_frame_num_ / 2)
     return;
@@ -924,13 +939,18 @@ void MultiProxyPipeline::geometricVerification()
   static int count = 0;
   static auto begin_time = clock();
   static double acc_time = 0;
-  if (_candidate_loop_info_list.empty())
-    return;
   //    std::cout << "[SubMapFusion "  + _robot_name + "] <geometricVerification> candidate size:" << _candidate_loop_info_list.size() << std::endl;
 
   CandidateInfo candidate_loop_info; // 含有点云的描述子信息
   {
     std::lock_guard<std::mutex> my_lock(_mtx_candidate_verification);
+    if (_candidate_loop_info_list.empty())
+      return;
+    if (_draining)
+    {
+      _verification_idle = false;
+      ++_activity;
+    }
     candidate_loop_info = _candidate_loop_info_list.front();
     _candidate_loop_info_list.pop_front();
   }
@@ -1176,11 +1196,19 @@ void MultiProxyPipeline::monitor()
 void MultiProxyPipeline::publishDescriptorThread()
 {
   ros::Rate rate(20);
-  while (ros::ok())
+  while (ros::ok() && !_frozen)
   {
     rate.sleep();
     buildDescriptor();
     publishBlockedDescriptor();
+    if (_draining)
+    {
+      // Preserve the same centred submap requirement as online collection.
+      bool idle = _cur_info_list.size() <= _descriptor_index + _detector_config.config_setting.sub_frame_num_ / 2;
+      for (const auto &peer : _neighbor_id_list)
+        idle = idle && peer.second.blocked_descriptor_ids.empty();
+      _descriptors_idle = idle;
+    }
   }
 }
 
@@ -1188,9 +1216,38 @@ void MultiProxyPipeline::publishDescriptorThread()
 void MultiProxyPipeline::getLoopAndPubCloudThread()
 {
   ros::Rate rate(1000);
-  while (ros::ok())
+  int references = -1, remaining = 0;
+  while (ros::ok() && !_frozen)
   {
     rate.sleep();
+    // Finish one full pass against the final local descriptor database.
+    // Only the owning thread inspects its outgoing queues.
+    if (_draining)
+    {
+      if (!_descriptors_idle)
+      {
+        references = -1;
+        _matching_idle = false;
+        continue;
+      }
+      if (references != _ref_info_list.size())
+      {
+        references = _ref_info_list.size();
+        remaining = references;
+        _matching_idle = false;
+      }
+      if (remaining > 0)
+      {
+        getCandidateLoop();
+        --remaining;
+      }
+      publishBlockedCandidateLoop();
+      bool idle = remaining == 0;
+      for (const auto &peer : _neighbor_id_list)
+        idle = idle && peer.second.blocked_candidate_ids.empty();
+      _matching_idle = idle;
+      continue;
+    }
     getCandidateLoop();
     publishBlockedCandidateLoop();
   }
@@ -1201,17 +1258,76 @@ void MultiProxyPipeline::getLoopAndPubCloudThread()
 void MultiProxyPipeline::geometricVerificationThread()
 {
   ros::Rate rate(100);
-  while (ros::ok())
+  while (ros::ok() && !_frozen)
   {
     rate.sleep();
     geometricVerification();
     publishBlockedVerifiedLoop();
+    if (_draining)
+    {
+      std::lock_guard<std::mutex> lock(_mtx_candidate_verification);
+      bool idle = _candidate_loop_info_list.empty();
+      for (const auto &peer : _neighbor_id_list)
+        idle = idle && peer.second.blocked_verified_ids.empty();
+      _verification_idle = idle;
+    }
   }
   std::cout << GREEN << "[SubMapFusion robot_" + std::to_string(_robot_id_th) + "] geometric verification finished" << RESET << std::endl;
 }
 
+std::string MultiProxyPipeline::offlineStatus() const
+{
+  return _offline_run + "/robot_" + std::to_string(_robot_id_th);
+}
+
+bool MultiProxyPipeline::waitForOfflineStart(double &stop_time)
+{
+  const auto status = offlineStatus();
+  ROS_INFO("Offline: collecting loop candidates, waiting for playback to finish");
+  ros::WallRate poll(5);
+  bool drain = false;
+  while (ros::ok() && !(node_handler.getParamCached(_offline_run + "/drain", drain) && drain))
+    poll.sleep();
+  _draining = true;
+  std::vector<double> window;
+  int previous = -2;
+  while (ros::ok())
+  {
+    const bool ready = _descriptors_idle && _matching_idle && _verification_idle;
+    const int activity = ready ? _activity.load() : -1;
+    if (activity != previous)
+    {
+      node_handler.setParam(status + "/ready", activity);
+      previous = activity;
+    }
+    if (node_handler.getParamCached(_offline_run + "/window", window) && window.size() == 2)
+    {
+      if (ros::WallTime::now().toSec() >= window[0])
+      {
+        if (!ready || _cur_info_list.size() < 2 || window[1] <= ros::WallTime::now().toSec())
+        {
+          node_handler.setParam(status + "/error", "pending work, insufficient frames or expired window");
+          return false;
+        }
+        _frozen = true;
+        stop_time = window[1];
+        ROS_INFO("Offline: starting distributed optimization");
+        return true;
+      }
+      ros::WallDuration(0.005).sleep();
+    }
+    else
+      poll.sleep();
+  }
+  return false;
+}
+
 void MultiProxyPipeline::globalOptimizationThread()
 {
+  double stop_time = 0;
+  if (!_offline_run.empty() && !waitForOfflineStart(stop_time))
+    return;
+  int iterations = 0, candidates = 0;
   ros::Rate rate(10);
   auto begin_time = clock();
   double acc_time = 0;
@@ -1223,12 +1339,14 @@ void MultiProxyPipeline::globalOptimizationThread()
   while (ros::ok())
   {
     rate.sleep();
+    if (!_offline_run.empty() && ros::WallTime::now().toSec() >= stop_time)
+      break;
     t_opt.tic();
 
     if (clear_count > 0)
       clear_count--;
     // 检测键盘输入
-    if (clear_count <= 0 && kbhit())
+    if (_offline_run.empty() && clear_count <= 0 && kbhit())
     {
       char c = getchar(); // 读取字符（非阻塞）
       if (c == 'r' || c == 'R')
@@ -1271,6 +1389,13 @@ void MultiProxyPipeline::globalOptimizationThread()
     {
       std::lock_guard<std::mutex> lock(_mtx_loop_queue);
       loop_queue_tmp = _loop_queue;
+    }
+    if (!_offline_run.empty())
+    {
+      candidates = 0;
+      for (const auto &entry : loop_queue_tmp)
+        candidates += entry.second.size();
+      ++iterations;
     }
 
     _multi_outlier_rejection->iPCM(loop_queue_tmp, _cur_info_list, _ref_info_list);
@@ -1431,6 +1556,11 @@ void MultiProxyPipeline::globalOptimizationThread()
     }
   }
 
+  if (!_offline_run.empty() && ros::ok())
+  {
+    _optimization_done = true;
+    node_handler.setParam(offlineStatus() + "/done", std::vector<int>{candidates, iterations});
+  }
   resetTerminalMode(); // 退出前恢复终端设置
   std::cout << GREEN << "[SubMapFusion robot_" + std::to_string(_robot_id_th) + "]  <GlobalOPT> Global optimization finished" << RESET << std::endl;
   std::cout << GREEN << "[SubMapFusion robot_" + std::to_string(_robot_id_th) + "]  <GlobalOPT> Backend odom std: " << _odom_std
@@ -1492,8 +1622,9 @@ void MultiProxyPipeline::savePoseAndMap()
       }
     }
 
-    // sleep for 10 seconds to ensure all data is processed
-    ros::Duration(10.0).sleep();
+    // Offline workers have already completed their last graph update.
+    if (_offline_run.empty())
+      ros::Duration(10.0).sleep();
 
     std::vector<PointTypePose> traj;
     _cur_info_list.getOptimizedTraj(_robot_id_th, traj);
@@ -1518,8 +1649,14 @@ void MultiProxyPipeline::savePoseAndMap()
     tempCloud_c = _cur_info_list.rebuildMap(_save_map_resolution);
     tempCloud_c = KeyFrame::transformPointCloud(tempCloud_c, ref_pose);
 
-    pcl::io::savePCDFileASCII<PointType>(_log_folder + "/robot_" + std::to_string(_robot_id_th) + "_pcd_wrt_global.pcd", *tempCloud_c);
+    const int result = pcl::io::savePCDFileASCII<PointType>(_log_folder + "/robot_" + std::to_string(_robot_id_th) + "_pcd_wrt_global.pcd", *tempCloud_c);
     _save_pose_and_map = false;
+    if (!_offline_run.empty())
+    {
+      node_handler.setParam(offlineStatus() + "/saved", !traj.empty() && tum_file.good() && result == 0);
+      ros::requestShutdown();
+      return;
+    }
   }
   std::cout << GREEN << "[SubMapFusion robot_" + std::to_string(_robot_id_th) + "] geometric verification finished" << RESET << std::endl;
 }
